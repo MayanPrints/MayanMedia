@@ -3499,6 +3499,30 @@ document.addEventListener('click',function(e){
 // ---- MAPAS DEL PDF: se arman en la pagina con mosaicos de OpenStreetMap (sin llave ni servicio de mapas estaticos) ----
 var MAPCACHE={},TILE_CACHE={};
 function mapKeyItem(lat,lng,land){return 'i:'+lat+','+lng+':'+(land?'L':'P');}
+// Acepta "20.9674, -89.5926", un enlace de Google Maps (@lat,lng / ?q=lat,lng / !3d..!4d..) o geo:lat,lng
+function parseGeo(v){
+  var t=String(v||'').trim();if(!t)return null;
+  var m=t.match(/!3d(-?\d+(?:\.\d+)?)!4d(-?\d+(?:\.\d+)?)/)
+      ||t.match(/@(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?)/)
+      ||t.match(/[?&](?:q|query|ll|center)=(-?\d+(?:\.\d+)?)[,%2C]+(-?\d+(?:\.\d+)?)/i)
+      ||t.match(/geo:(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?)/i)
+      ||t.match(/^(-?\d+(?:\.\d+)?)\s*[,; ]\s*(-?\d+(?:\.\d+)?)$/);
+  if(!m)return null;
+  var lat=parseFloat(m[1]),lng=parseFloat(m[2]);
+  if(!isFinite(lat)||!isFinite(lng)||lat<-90||lat>90||lng<-180||lng>180||(!lat&&!lng))return null;
+  return {lat:lat,lng:lng};
+}
+function geoMsgTxt(v){
+  if(!String(v||'').trim())return '';
+  var g=parseGeo(v);
+  return g?'\u2713 Ubicaci\u00f3n detectada: '+g.lat+', '+g.lng+' \u00b7 el mapa de la presentaci\u00f3n ser\u00e1 clickeable'
+          :'No reconozco esa geolocalizaci\u00f3n: pega las coordenadas (20.9674, -89.5926) o el enlace de Google Maps';
+}
+function remGeoInput(i,id,v){
+  setF('rem',id,'geo',v);
+  var el=document.getElementById('rem-geo-msg-'+i);
+  if(el){el.textContent=geoMsgTxt(v);el.style.color=parseGeo(v)?'#34d399':'#f87171';}
+}
 function mapKeyOv(pts,land,h){return 'o:'+pts.map(function(p){return p.lat+','+p.lng;}).join(';')+':'+(land?'L':'P')+':'+h;}
 function mapaTile(z,x,y,cb){
   var n=Math.pow(2,z);x=((x%n)+n)%n;
@@ -3569,6 +3593,7 @@ function mapasPrefetch(orient,ref,cb){
     var ct=null,nm='';
     if(en.type==='esp'&&en.it.clave){ct=ESP_CAT&&ESP_CAT[en.it.clave];nm=en.it.clave;}
     if(en.type==='pan'&&en.it.lugar){ct=PAN_CAT&&PAN_CAT[en.it.lugar];nm=en.it.lugar;}
+    if(en.type==='rem'){ct=parseGeo(en.it.geo);nm='rem:'+en.it.id;}
     if(ct&&ct.lat){
       var key=mapKeyItem(ct.lat,ct.lng,land);
       if(!MAPCACHE[key]&&!vistos[key]){vistos[key]=1;tareas.push({key:key,pts:[{lat:ct.lat,lng:ct.lng}],w:land?800:1000,h:land?680:480,num:false});}
@@ -3709,7 +3734,7 @@ function addItem(type,re){
   var D={
     esp:{id:null,clave:'',tamano:'',temp:1,renta:0,imp:0,inst:0,desc:0,notas:''},
     valla:{id:null,temp:1,renta:0,desc:0,notas:''},
-    rem:{id:null,lugar:'',temp:1,renta:0,imp:0,inst:0,desc:0,notas:''},
+    rem:{id:null,lugar:'',geo:'',temp:1,renta:0,imp:0,inst:0,desc:0,notas:''},
     pan:{id:null,lugar:'',plan:'Basico',temp:1,renta:0,realizacion:0,desc:0,notas:'',_tamano:'',_dur:'',_pb:0,_pi:0,_pp:0,_img:'',_lat:0,_lng:0},
     otros:{id:null,desc:'',tamano:'',punit:0,piezas:1,descP:0,notas:''}
   };
@@ -3781,6 +3806,9 @@ function renderItems(type){
         '<div><label class="lbl">Notas</label><input class="inp" value="'+esc(it.notas)+'" oninput="setF(\'valla\',\''+it.id+'\',\'notas\',this.value)"/></div></div>';
     }else if(type==='rem'){
       f=photoRow('rem',i,'x')+'<div style="margin-bottom:10px"><label class="lbl">Lugar</label><input class="inp" value="'+esc(it.lugar)+'" placeholder="Av. Principal #123" oninput="setF(\'rem\',\''+it.id+'\',\'lugar\',this.value)"/></div>'+
+        '<div style="margin-bottom:10px"><label class="lbl">Geolocalizaci\u00f3n del remolque <span style="text-transform:none;letter-spacing:0;color:var(--muted2)">(para el mapa clickeable de la presentaci\u00f3n)</span></label>'+
+        '<input class="inp" value="'+esc(it.geo||'')+'" placeholder="20.9674, -89.5926  o  enlace de Google Maps" oninput="remGeoInput('+i+',\''+it.id+'\',this.value)"/>'+
+        '<div id="rem-geo-msg-'+i+'" style="font-size:11px;margin-top:4px;color:'+(parseGeo(it.geo)?'#34d399':'#f87171')+'">'+esc(geoMsgTxt(it.geo))+'</div></div>'+
         '<div class="g2">'+
         '<div><label class="lbl">Temporalidad (meses)</label><input class="inp" type="number" value="'+it.temp+'" min="1" oninput="setF(\'rem\',\''+it.id+'\',\'temp\',Math.max(1,parseFloat(this.value)||1));calcQ()"/></div>'+
         '<div><label class="lbl">Renta mensual ($)</label><input class="inp" type="number" value="'+it.renta+'" min="0" oninput="setF(\'rem\',\''+it.id+'\',\'renta\',Math.max(0,parseFloat(this.value)||0));calcQ()"/></div>'+
@@ -4547,8 +4575,9 @@ function buildPresentacion(orient,ref){
     var ct=null;
     if(en.type==='esp'&&en.it.clave)ct=ESP_CAT&&ESP_CAT[en.it.clave];
     if(en.type==='pan'&&en.it.lugar)ct=PAN_CAT&&PAN_CAT[en.it.lugar];
-    var nm=en.type==='esp'?en.it.clave:en.it.lugar;
-    if(ct&&ct.lat&&nm&&!mseen[nm]){mseen[nm]=1;mpts.push({n:nm,d:ct.d||'',lat:ct.lat,lng:ct.lng});}
+    if(en.type==='rem')ct=parseGeo(en.it.geo);
+    var nm=en.type==='esp'?en.it.clave:en.type==='rem'?('Remolque'+(en.it.lugar?' \u00b7 '+en.it.lugar:'')):en.it.lugar;
+    var mk=en.type==='rem'?('rem:'+en.it.id):nm;if(ct&&ct.lat&&nm&&!mseen[mk]){mseen[mk]=1;mpts.push({n:nm,d:ct.d||'',lat:ct.lat,lng:ct.lng});}
   });
   var dateStr=new Date().toLocaleDateString('es-MX',{year:'numeric',month:'long',day:'numeric'});
 
@@ -4736,7 +4765,7 @@ function buildPresentacion(orient,ref){
     if(k2==='esp'&&it.clave) cat=ESP_CAT&&ESP_CAT[it.clave];
     if(k2==='pan'&&it.lugar) cat=PAN_CAT&&PAN_CAT[it.lugar];
     var pkey=k2==='esp'?it.clave:it.lugar;var photo=(k2==='valla'||k2==='rem'||k2==='otros')?(USER_IMG['item:'+it.id]||''):((pkey&&USER_IMG[k2+':'+pkey])||(cat?cat.img:''));
-    var lat=cat?cat.lat:0,lng=cat?cat.lng:0;
+    var _geo=(k2==='rem')?parseGeo(it.geo):null;var lat=cat?cat.lat:(_geo?_geo.lat:0),lng=cat?cat.lng:(_geo?_geo.lng:0);
     var mHref=lat?'https://www.google.com/maps?q='+lat+','+lng:'';
     var mImg=lat?(MAPCACHE[mapKeyItem(lat,lng,isLand)]||''):'';
     var code=k2==='esp'?(it.clave||'Espectacular'):k2==='pan'?(it.lugar||'Pantalla Digital'):
